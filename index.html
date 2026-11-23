@@ -208,6 +208,10 @@ body.board{overflow:hidden;padding-block:8px}
 .gshot canvas{display:block;width:100%;height:auto}
 .gnote{white-space:pre-wrap}
 
+
+/* fullscreen toggle */
+#fsbtn{position:fixed;right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:200;width:40px;height:40px;padding:0;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--sheet);color:var(--fg);border:1px solid var(--line);box-shadow:0 4px 14px rgba(0,0,0,.14);opacity:.7}
+#fsbtn:hover,#fsbtn:focus-visible{opacity:1}
 </style>
 </head>
 <body>
@@ -1201,6 +1205,20 @@ if(VIEW==='dembo'&&(S.phase==='result'))S.phase='setup';
 if(VIEW==='emo')SK.emoPhase='intro';
 render();
 
+
+/* ---------- fullscreen ---------- */
+(function(){
+ const d=document,root=d.documentElement;
+ const can=d.fullscreenEnabled||d.webkitFullscreenEnabled;
+ if(!can)return;
+ const b=d.createElement('button');b.id='fsbtn';b.type='button';d.body.appendChild(b);
+ const icOpen='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+ const icClose='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>';
+ const isFs=()=>!!(d.fullscreenElement||d.webkitFullscreenElement);
+ const upd=()=>{const f=isFs();b.innerHTML=f?icClose:icOpen;b.title=f?'Выйти из полноэкранного режима':'На весь экран';b.setAttribute('aria-label',b.title)};
+ b.onclick=()=>{try{const p=isFs()?(d.exitFullscreen||d.webkitExitFullscreen).call(d):(root.requestFullscreen||root.webkitRequestFullscreen).call(root);if(p&&p.catch)p.catch(()=>{b.hidden=true})}catch(e){b.hidden=true}};
+ d.addEventListener('fullscreenchange',upd);d.addEventListener('webkitfullscreenchange',upd);upd();
+})();
 </script>
 </body>
 </html>
