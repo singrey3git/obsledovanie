@@ -209,6 +209,16 @@ body.board{overflow:hidden;padding-block:8px}
 .gnote{white-space:pre-wrap}
 
 
+/* social review */
+.revrow{cursor:pointer}
+.revrow:hover td,.revrow:focus-visible td{background:var(--band)}
+.revrow:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+.revlink{color:var(--ink);font-weight:600;white-space:nowrap}
+.revmeta{font-size:.85rem;color:var(--muted)}
+.revbar{justify-content:center}
+.scard{position:relative}
+.scard.right{border-color:var(--ok);box-shadow:inset 0 0 0 4px var(--ok)}
+.scard .mine{position:absolute;left:6px;bottom:6px;font:600 .68rem var(--f-mono);letter-spacing:.03em;background:var(--ink);color:var(--sheet);padding:2px 7px;border-radius:4px;pointer-events:none}
 /* fullscreen toggle */
 #fsbtn{position:fixed;right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:200;width:40px;height:40px;padding:0;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--sheet);color:var(--fg);border:1px solid var(--line);box-shadow:0 4px 14px rgba(0,0,0,.14);opacity:.7}
 #fsbtn:hover,#fsbtn:focus-visible{opacity:1}
@@ -820,7 +830,10 @@ function gilBlock(rec){
   };
   card.querySelector('[data-png]').onclick=async()=>{
    const fname=`${(rec.name||'работа').replace(/[\\/:*?"<>|]/g,'')} — ${PIC[id].title} — ${rec.date}.png`;
-   const c=await compose(id,d.strokes,null,1);c.toBlob(b=>{const u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=fname;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);flash('Файл сохранён в «Загрузки».')},'image/png');
+   const dl=window.claude?.use?await window.claude.use('downloads').catch(()=>null):null;
+   const c=await compose(id,d.strokes,null,1);c.toBlob(async b=>{
+    if(dl){try{await dl.save({filename:fname,data:b});flash('Сохранено.')}catch(err){if(err&&err.code!=='declined')flash('Не удалось сохранить файл ('+(err.code||err.message)+').')}return}
+    const u=URL.createObjectURL(b),a=document.createElement('a');a.href=u;a.download=fname;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);flash('Файл сохранён в «Загрузки».')},'image/png');
   };
  });
  return{html,text:t,bind};
@@ -905,21 +918,82 @@ function vSoc(){
  $('#sback').onclick=()=>{so.cur--;sksave();render()};
  $('#snext').onclick=()=>{
   const pl=so.placed[k];if(pl==null)return;const ai=opts[pl],rt=Date.now()-so.t0;
-  so.ans[k]={story:story.id,missing:story.missingPosition,chosen_pos:pl+1,answer_file:ai+1,correct:story.answers[ai].c?1:0,rt:(so.ans[k]?.rt||0)+rt,changes:(so.changes||{})[k]||0};
+  so.ans[k]={story:story.id,missing:story.missingPosition,chosen_pos:pl+1,answer_file:ai+1,correct:story.answers[ai].c?1:0,rt:(so.ans[k]?.rt||0)+rt,changes:(so.changes||{})[k]||0,opts:opts.map(i=>i+1)};
   if(k<so.order.length-1){so.cur++;sksave();return render()}
   const score=so.ans.reduce((s,a)=>s+a.correct,0);
   SK.soc={done:true,score,max:so.ans.length,rows:so.ans,date:new Date().toISOString()};SK.socPhase='intro';SK.so=null;sksave();upsertSession();goHome();
  };
 }
-function fitSoc(){
- const st=$('#sostage'),row=$('#stimrow');if(!st||!row||!SK.so)return;
- const story=STORY_DATA[SK.so.order[SK.so.cur]],N=story.stimuli.length,g=12;
+function fitSoc(n){
+ const st=$('#sostage'),row=$('#stimrow');if(!st||!row)return;
+ if(n==null){if(!SK.so)return;n=STORY_DATA[SK.so.order[SK.so.cur]].stimuli.length}
+ const N=n,g=12;
  const W=st.clientWidth,H=st.clientHeight-($('.shint')?.offsetHeight||0)-2*g;
  let best={s:0,cols:N};
  [N,Math.ceil(N/2),Math.ceil(N/3)].forEach(cols=>{const rows=Math.ceil(N/cols);const s=Math.min((W-(cols-1)*g)/cols,(W-3*g)/4,(H-rows*g)/(rows+1),300);if(s>best.s+3)best={s,cols}});
  st.style.setProperty('--s',Math.max(70,Math.floor(best.s))+'px');row.style.setProperty('--cols',best.cols);
 }
-window.addEventListener('resize',()=>{if(VIEW==='soc')fitSoc();if(VIEW==='emo'&&EMB){fitPairs();layoutPairs(true)}});
+window.addEventListener('resize',()=>{if(VIEW==='soc')fitSoc();if(VIEW==='socrev'&&REV)fitSoc(REV.n);if(VIEW==='emo'&&EMB){fitPairs();layoutPairs(true)}});
+
+/* ---------- social: review of one story from the results (nothing is saved) ---------- */
+let REV=null;
+function vSocRev(){
+ const rec=REV&&archive().find(r=>r.id===REV.rid),rows=rec&&rec.soc&&rec.soc.rows,row=rows&&rows[REV.k],story=row&&STORY_DATA.find(q=>q.id===row.story);
+ if(!story){VIEW='results';return vResults()}
+ const k=REV.k,opts=(row.opts&&row.opts.length===story.answers.length?row.opts:story.answers.map((_,i)=>i+1)).map(x=>x-1);
+ const childPos=opts.indexOf(row.answer_file-1);
+ if(REV.placed===undefined)REV.placed=childPos;
+ REV.n=story.stimuli.length;
+ $('#app').innerHTML=`
+ <div class="sotop">
+  <button id="rback">← К результатам</button>
+  <div class="sprog"><span class="eyebrow">Разбор · история ${k+1} из ${rows.length}</span><span class="revmeta">Ответ ребёнка: ${row.correct?'верно':'неверно'} · ${fmtS(row.rt)} · смен ответа ${row.changes}</span></div>
+  <div class="row" style="flex-wrap:nowrap"><button id="rprev" ${k?'':'disabled'} aria-label="Предыдущая история">←</button><button id="rnext" ${k<rows.length-1?'':'disabled'} aria-label="Следующая история">→</button></div>
+ </div>
+ <div class="sostage" id="sostage">
+  <div class="stimrow" id="stimrow">${story.stimuli.map((p,i)=>p?`<div class="sframe"><img src="${p}" alt="кадр ${i+1}" draggable="false"><span class="badge">${i+1}</span></div>`:`<div class="sframe gap" id="sgap"><span class="qmark">?</span><span class="badge">${i+1}</span></div>`).join('')}</div>
+  <p class="shint">Разбор: картинки можно перетаскивать, ничего не сохраняется</p>
+  <div class="ansrow" id="ansrow">${opts.map((ai,j)=>`<div class="sslot" data-j="${j}"></div>`).join('')}</div>
+ </div>
+ <div class="row revbar"><button id="rchild">Вернуть ответ ребёнка</button><button id="rclear">Очистить клетку</button><button id="rshow" aria-pressed="${!!REV.show}">${REV.show?'Скрыть верный ответ':'Показать верный ответ'}</button></div>
+ <div class="sdragging" id="sdrag" hidden></div>`;
+ const cardHTML=j=>`<div class="scard${REV.show&&story.answers[opts[j]].c?' right':''}" data-j="${j}" tabindex="0" role="button" aria-label="вариант ${j+1}"><img src="${story.answers[opts[j]].f}" alt="вариант ${j+1}" draggable="false">${j===childPos?'<span class="mine">выбор ребёнка</span>':''}</div>`;
+ const paint=()=>{
+  const pl=REV.placed;
+  document.querySelectorAll('#app .sslot').forEach(sl=>{const j=+sl.dataset.j;sl.innerHTML=pl===j?'':cardHTML(j)});
+  const gap=$('#sgap');gap.querySelector('.scard')?.remove();gap.classList.toggle('filled',pl!=null&&pl>=0);
+  if(pl!=null&&pl>=0)gap.insertAdjacentHTML('afterbegin',cardHTML(pl));
+  bindCards();
+ };
+ const place=j=>{REV.placed=j;paint()},unplace=()=>{REV.placed=null;paint()};
+ function bindCards(){
+  document.querySelectorAll('#app .scard').forEach(c=>{
+   const j=+c.dataset.j,inGap=!!c.closest('#sgap');
+   c.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();inGap?unplace():place(j)}};
+   c.onpointerdown=e=>{
+    if(e.button>0)return;e.preventDefault();c.setPointerCapture(e.pointerId);
+    const r=c.getBoundingClientRect(),ox=e.clientX-r.left,oy=e.clientY-r.top,gh=$('#sdrag'),gap=$('#sgap');let moved=false;
+    const over=ev=>{const g=gap.getBoundingClientRect(),m=20;return ev.clientX>g.left-m&&ev.clientX<g.right+m&&ev.clientY>g.top-m&&ev.clientY<g.bottom+m};
+    c.onpointermove=ev=>{
+     if(!moved&&Math.hypot(ev.clientX-e.clientX,ev.clientY-e.clientY)<5)return;
+     if(!moved){moved=true;gh.innerHTML=c.innerHTML;gh.style.width=r.width+'px';gh.style.height=r.height+'px';gh.hidden=false;c.classList.add('lifted')}
+     gh.style.transform=`translate(${ev.clientX-ox}px,${ev.clientY-oy}px)`;gap.classList.toggle('hot',over(ev));
+    };
+    c.onpointerup=c.onpointercancel=ev=>{
+     c.onpointermove=c.onpointerup=c.onpointercancel=null;gh.hidden=true;gap.classList.remove('hot');c.classList.remove('lifted');
+     if(!moved)return;if(over(ev))place(j);else if(inGap)unplace();
+    };
+   };
+  });
+ }
+ paint();fitSoc(REV.n);
+ const go=nk=>{REV={rid:REV.rid,k:nk,show:REV.show};render()};
+ $('#rprev').onclick=()=>go(k-1);$('#rnext').onclick=()=>go(k+1);
+ $('#rchild').onclick=()=>{REV.placed=childPos;paint()};
+ $('#rclear').onclick=unplace;
+ $('#rshow').onclick=()=>{REV.show=!REV.show;const b=$('#rshow');b.textContent=REV.show?'Скрыть верный ответ':'Показать верный ответ';b.setAttribute('aria-pressed',REV.show);paint()};
+ $('#rback').onclick=()=>{REV=null;VIEW='results';render();const h=document.getElementById('socsec');if(h)h.scrollIntoView({block:'start'})};
+}
 
 /* ---------- emotional: pair moms with daughters ---------- */
 let EMB=null;
@@ -1063,8 +1137,8 @@ function socBlock(s){
  const avg=s.rows.reduce((a,r)=>a+r.rt,0)/s.rows.length;
  const html=`<section class="sheet">
   <div class="cards"><div class="card"><span class="eyebrow">Верных ответов</span><b>${s.score} из ${s.max}</b></div><div class="card"><span class="eyebrow">Среднее время на историю</span><b>${fmtS(avg)}</b></div></div>
-  <div class="tblw"><table><thead><tr><th>История</th><th>Выбранный кадр</th><th>Ответ</th><th>Время</th><th>Смен ответа</th></tr></thead><tbody>
-  ${s.rows.map((r,i)=>`<tr><td>${i+1}</td><td><img class="tcard" src="${STORY_DATA.find(q=>q.id===r.story)?.answers[r.answer_file-1]?.f||''}" alt="выбранный кадр"></td><td>${r.correct?'<span class="status ok">верно</span>':'<span class="status">неверно</span>'}</td><td class="num">${fmtS(r.rt)}</td><td class="num">${r.changes}</td></tr>`).join('')}
+  <div class="tblw"><table><thead><tr><th>История</th><th>Выбранный кадр</th><th>Ответ</th><th>Время</th><th>Смен ответа</th><th></th></tr></thead><tbody>
+  ${s.rows.map((r,i)=>`<tr class="revrow" data-revk="${i}" tabindex="0" title="Открыть историю для разбора"><td>${i+1}</td><td><img class="tcard" src="${STORY_DATA.find(q=>q.id===r.story)?.answers[r.answer_file-1]?.f||''}" alt="выбранный кадр"></td><td>${r.correct?'<span class="status ok">верно</span>':'<span class="status">неверно</span>'}</td><td class="num">${fmtS(r.rt)}</td><td class="num">${r.changes}</td><td><span class="revlink">Разобрать →</span></td></tr>`).join('')}
   </tbody></table></div></section>`;
  const text=`СОЦИАЛЬНАЯ КОМПЕТЕНТНОСТЬ (истории в картинках)\nВерных: ${s.score} из ${s.max}. Среднее время: ${fmtS(avg)}.\n`+s.rows.map((r,i)=>`История ${i+1}: ${r.correct?'верно':'неверно'}, ${fmtS(r.rt)}, смен ответа ${r.changes}`).join('\n')+'\n';
  return{html,text};
@@ -1171,10 +1245,11 @@ function vResults(){
  <h2>Самооценка</h2>${D.html}
  <h2>Картинки</h2>${Gb.html}
  <h2>Эмоции: мамы и дочки</h2>${Eb.html}
- <h2>Социальные ситуации</h2>${Sb.html}`:'<p class="muted">Здесь появятся результаты, когда ребёнок пройдёт хотя бы одну методику. Всё хранится в этом браузере.</p>'}`;
+ <h2 id="socsec">Социальные ситуации</h2>${Sb.html}`:'<p class="muted">Здесь появятся результаты, когда ребёнок пройдёт хотя бы одну методику. Всё хранится в этом браузере.</p>'}`;
  $('#home').onclick=goHome;
  if(!a.length)return;
  Gb.bind($('#app'));
+ document.querySelectorAll('#app [data-revk]').forEach(tr=>{const open=()=>{REV={rid:rec.id,k:+tr.dataset.revk};VIEW='socrev';render()};tr.onclick=open;tr.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();open()}}});
  $('#rsel').onchange=e=>{resSel=e.target.value;render()};
  const cp=text=>{const o=$('#out');o.value=text;o.hidden=false;try{navigator.clipboard.writeText(text).then(()=>flash('Скопировано.'),()=>{o.select();flash('Текст выделен — скопируйте его вручную.')})}catch(e){o.select()}};
  $('#rcopy').onclick=()=>cp(`${rec.name||'Испытуемый'}${rec.age?', '+rec.age:''} · ${rec.date}\n\n${D.text||'Самооценка не проводилась.\n'}\n${Gb.text||'Картинки не проводились.\n'}\n${Eb.text}\n${Sb.text}`);
@@ -1186,16 +1261,17 @@ function vResults(){
 function render(){
  save();gsave();sksave();try{localStorage.setItem('view-v1',VIEW)}catch(e){}
  if(VIEW!=='gil'&&gRO){gRO.disconnect();gRO=null}
- const board=(VIEW==='gil'&&GS.phase==='board')||(VIEW==='emo'&&SK.emoPhase==='board')||(VIEW==='soc'&&SK.socPhase==='trial');
+ const board=(VIEW==='gil'&&GS.phase==='board')||(VIEW==='emo'&&SK.emoPhase==='board')||(VIEW==='soc'&&SK.socPhase==='trial')||VIEW==='socrev';
  document.body.classList.toggle('board',board);
  document.getElementById('app').classList.toggle('boardwrap',board);
  if(VIEW==='dembo')(({setup:vSetup,intro:vIntro,run:vRun})[S.phase]||vSetup)();
  else if(VIEW==='gil')(({setup:gSetup,board:gBoard})[GS.phase]||gSetup)();
  else if(VIEW==='emo')vEmo();
  else if(VIEW==='soc')vSoc();
+ else if(VIEW==='socrev')vSocRev();
  else if(VIEW==='results')vResults();
  else vHome();
- const board2=(VIEW==='gil'&&GS.phase==='board')||(VIEW==='emo'&&SK.emoPhase==='board')||(VIEW==='soc'&&SK.socPhase==='trial');
+ const board2=(VIEW==='gil'&&GS.phase==='board')||(VIEW==='emo'&&SK.emoPhase==='board')||(VIEW==='soc'&&SK.socPhase==='trial')||VIEW==='socrev';
  document.body.classList.toggle('board',board2);
  document.getElementById('app').classList.toggle('boardwrap',board2);
  window.scrollTo(0,0);
@@ -1203,6 +1279,7 @@ function render(){
 if(VIEW==='gil'&&GS.phase==='board'&&!GS.list.length)VIEW='home';
 if(VIEW==='dembo'&&(S.phase==='result'))S.phase='setup';
 if(VIEW==='emo')SK.emoPhase='intro';
+if(VIEW==='socrev')VIEW='results';
 render();
 
 
